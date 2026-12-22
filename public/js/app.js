@@ -181,15 +181,15 @@
 
       const missing = current.not_found ? ` (${current.not_found} ticket(s) não encontrado(s))` : '';
       if (current.partial) {
-        setStatus(`⚠️ Extração concluída com falhas. O download do arquivo foi iniciado${missing}.`, 'warn-text');
+        setStatus(`Extração concluída com falhas. O download do arquivo foi iniciado${missing}.`, 'warn-text');
         showFailed(current.failed_tickets, current.refunded);
       } else {
-        setStatus(`✅ Extração concluída! O download do arquivo foi iniciado${missing}.`, 'success');
+        setStatus(`Extração concluída! O download do arquivo foi iniciado${missing}.`, 'success');
       }
       $('ticketInput').value = '';
       updateCounter();
     } catch (error) {
-      setStatus(`❌ ${error.message}`, 'error');
+      setStatus(`${error.message}`, 'error');
       $('progressWrap').hidden = true;
     } finally {
       running = false;
@@ -201,12 +201,12 @@
   async function startExtraction() {
     const tickets = parseTickets();
 
-    if (tickets.length === 0) return setStatus('⚠️ Por favor, insira pelo menos um ID de ticket válido.', 'error');
+    if (tickets.length === 0) return setStatus('Por favor, insira pelo menos um ID de ticket válido.', 'error');
     if (tickets.length > maxTickets) {
-      return setStatus(`⚠️ Limite de ${fmt(maxTickets)} tickets por extração (você inseriu ${fmt(tickets.length)}).`, 'error');
+      return setStatus(`Limite de ${fmt(maxTickets)} tickets por extração (você inseriu ${fmt(tickets.length)}).`, 'error');
     }
     if (tickets.length > ticketsLeft) {
-      return setStatus(`⚠️ Você tem ${fmt(ticketsLeft)} ticket(s) restante(s) hoje e inseriu ${fmt(tickets.length)}.`, 'error');
+      return setStatus(`Você tem ${fmt(ticketsLeft)} ticket(s) restante(s) hoje e inseriu ${fmt(tickets.length)}.`, 'error');
     }
 
     setReady(false, 'Iniciando...');
@@ -216,7 +216,7 @@
       renderUsage(job.tickets_left);
       await follow(job);
     } catch (error) {
-      setStatus(`❌ ${error.message}`, 'error');
+      setStatus(`${error.message}`, 'error');
       await loadUsage();
     }
   }

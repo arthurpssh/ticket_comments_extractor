@@ -1,12 +1,7 @@
 const ExcelJS = require('exceljs');
 const { limits } = require('../config/extraction');
+const { fitText } = require('../utils/commentsFormatter');
 
-const TRUNCATE_NOTE = '\n[TRUNCADO: limite de caracteres da célula]';
-
-function fitCell(text) {
-  if (text.length <= limits.maxCellChars) return text;
-  return text.slice(0, limits.maxCellChars - TRUNCATE_NOTE.length) + TRUNCATE_NOTE;
-}
 
 /**
  * Gera o .xlsx (Buffer) com as colunas ticket_id e comments_concat.
@@ -29,7 +24,7 @@ async function buildXlsx(rows) {
 
   rows.forEach((row) => {
     // ticket_id como texto (igual ao arquivo gerado pelo Apps Script)
-    sheet.addRow({ ticket_id: String(row.ticket_id), comments_concat: fitCell(row.comments_concat) });
+    sheet.addRow({ ticket_id: String(row.ticket_id), comments_concat: fitText(row.comments_concat, limits.maxCellChars) });
   });
 
   return Buffer.from(await workbook.xlsx.writeBuffer());

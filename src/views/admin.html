@@ -5,14 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Extração de comentários | Admin</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://static.hotmart.com/fonts/v1/css/hotmart-sans.min.css">
+  <link rel="stylesheet" href="https://static.hotmart.com/fonts/v1/css/hotmart-display.min.css">
+  <link rel="stylesheet" href="/css/tokens-cosmos.css">
   <link rel="stylesheet" href="/admin/admin.css">
+  <link rel="stylesheet" href="/css/theme-switch.css">
+  <script src="/js/theme.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <h1>Extração de comentários <span class="sep">|</span> Admin</h1>
+    <div class="brand">
+      <img class="logo logo-light" src="/img/hotmart-logo.png" alt="Hotmart"><img class="logo logo-dark" src="/img/hotmart-logo-negative.png" alt="Hotmart">
+      <h1>Extração de comentários <span class="sep">|</span> Admin</h1>
+    </div>
     <div class="topbar-right">
       <a class="back" href="/">← Ferramenta</a>
       <span class="chip" id="userChip"></span>
+      <div class="theme-switch" data-theme-switch></div>
     </div>
   </header>
 
@@ -22,11 +31,11 @@
         <span class="config-label">Cota diária padrão (tickets por pessoa)</span>
         <div class="inline" data-config="daily_tickets">
           <strong class="config-value">…</strong>
-          <button class="icon-btn" data-act="edit" title="Editar" aria-label="Editar cota diária padrão">✎</button>
+          <button class="icon-btn" data-act="edit" title="Editar" aria-label="Editar cota diária padrão" data-icon="pencil"></button>
           <span class="editor" hidden>
             <input type="number" min="0" step="1" class="num">
-            <button class="icon-btn ok" data-act="confirm" title="Confirmar" aria-label="Confirmar">✓</button>
-            <button class="icon-btn cancel" data-act="cancel" title="Cancelar" aria-label="Cancelar">✕</button>
+            <button class="icon-btn ok" data-act="confirm" title="Confirmar" aria-label="Confirmar" data-icon="check"></button>
+            <button class="icon-btn cancel" data-act="cancel" title="Cancelar" aria-label="Cancelar" data-icon="x"></button>
           </span>
         </div>
       </div>
@@ -34,11 +43,11 @@
         <span class="config-label">Teto global diário (todos os usuários)</span>
         <div class="inline" data-config="global_daily_tickets">
           <strong class="config-value">…</strong>
-          <button class="icon-btn" data-act="edit" title="Editar" aria-label="Editar teto global diário">✎</button>
+          <button class="icon-btn" data-act="edit" title="Editar" aria-label="Editar teto global diário" data-icon="pencil"></button>
           <span class="editor" hidden>
             <input type="number" min="0" step="1" class="num">
-            <button class="icon-btn ok" data-act="confirm" title="Confirmar" aria-label="Confirmar">✓</button>
-            <button class="icon-btn cancel" data-act="cancel" title="Cancelar" aria-label="Cancelar">✕</button>
+            <button class="icon-btn ok" data-act="confirm" title="Confirmar" aria-label="Confirmar" data-icon="check"></button>
+            <button class="icon-btn cancel" data-act="cancel" title="Cancelar" aria-label="Cancelar" data-icon="x"></button>
           </span>
         </div>
         <span class="muted small" id="globalUsed"></span>
@@ -61,6 +70,10 @@
             <span id="addMsg" class="msg"></span>
           </div>
         </div>
+        <div class="search-row">
+          <label>Buscar analista <input type="search" id="userSearch" placeholder="Nome ou e-mail" autocomplete="off"></label>
+          <span class="muted small" id="userCount" aria-live="polite"></span>
+        </div>
         <div class="table-wrap">
           <table id="usersTable">
             <thead>
@@ -78,6 +91,11 @@
       </div>
 
       <div id="tab-analytics" class="tabpanel" hidden>
+        <div class="presets" role="group" aria-label="Período">
+          <button type="button" data-preset="today">Hoje</button>
+          <button type="button" data-preset="week">Últimos 7 dias</button>
+          <button type="button" data-preset="month" title="Do dia 1º até hoje">Mês</button>
+        </div>
         <div class="filters">
           <label>Início <input type="date" id="fStart"></label>
           <label>Fim <input type="date" id="fEnd"></label>
@@ -93,10 +111,12 @@
           </label>
           <button class="btn primary" id="fApply">Aplicar</button>
         </div>
+        <div id="analyticsResult">
         <div class="kpis">
           <div><span id="kCalls">–</span> extrações</div>
           <div><span id="kTickets">–</span> tickets</div>
           <div><span id="kApi">–</span> chamadas à API</div>
+          <div title="Só extrações entregues (sucesso ou parcial) que registraram as chamadas"><span id="kRatio">–</span> chamadas por ticket</div>
           <div class="muted" id="kGran"></div>
         </div>
         <div class="chart-box"><canvas id="chart"></canvas></div>
@@ -109,10 +129,12 @@
                 <th class="sortable center" data-sort="calls">Extrações <i></i></th>
                 <th class="sortable center" data-sort="tickets">Tickets <i></i></th>
                 <th class="sortable center" data-sort="api_calls">Chamadas à API <i></i></th>
+                <th class="sortable center" data-sort="ratio">Chamadas por ticket <i></i></th>
               </tr>
             </thead>
             <tbody></tbody>
           </table>
+        </div>
         </div>
       </div>
 

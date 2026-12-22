@@ -1,6 +1,6 @@
 # Guia para Assistente de Programação
 
-Este projeto chama-se `zd-comments-extractor`: a versão Node.js + Express da ferramenta de extração de comentários de tickets do Zendesk (migrada de um web app Google Apps Script). O usuário informa até 1000 IDs de ticket, a aplicação busca os comentários no Zendesk, gera um `.xlsx` (colunas `ticket_id` e `comments_concat`) e o navegador baixa o arquivo. Cota, log e configuração ficam em uma planilha Google (Sheets via Service Account).
+Este projeto chama-se `ticket-comments-extractor`: a versão Node.js + Express da ferramenta de extração de comentários de tickets do Zendesk (migrada de um web app Google Apps Script). O usuário informa até 1000 IDs de ticket, a aplicação busca os comentários no Zendesk, gera um `.xlsx` (colunas `ticket_id` e `comments_concat`) e o navegador baixa o arquivo. Cota, log e configuração ficam em uma planilha Google (Sheets via Service Account).
 
 ## Stack Tecnológica
 
@@ -11,7 +11,8 @@ Este projeto chama-se `zd-comments-extractor`: a versão Node.js + Express da fe
 | Google API | googleapis (somente Sheets) | 181+ |
 | XLSX | exceljs | 4 |
 | Gráficos (admin) | chart.js (servido de `/vendor/chartjs`) | 4 |
-| Front-end | HTML/CSS/JS puro | — |
+| Front-end | HTML/CSS/JS puro + Cosmos DS tokens | — |
+| Design System | Cosmos DS (tokens CSS, sem bundler) | — |
 | Container | Docker (Alpine) | — |
 | CI/CD | GitHub Actions | — |
 
@@ -37,15 +38,16 @@ Este projeto chama-se `zd-comments-extractor`: a versão Node.js + Express da fe
 │   │   ├── logService.js            # Aba "Log": processing -> success | partial | failed
 │   │   ├── extractionService.js     # Extrações em segundo plano (estado em memória)
 │   │   ├── adminService.js          # Usuários, config, analytics e ledger do admin
+│   │   ├── ticketSource.js          # Field concatenado: leitura em lote e gravação dos que faltam
 │   │   └── xlsxBuilder.js           # Gera o .xlsx
 │   ├── utils/
 │   │   ├── SheetsDB.js              # Acesso ao Sheets (RAW + UNFORMATTED_VALUE; leituras por coluna)
 │   │   ├── zendeskClient.js         # API do Zendesk (OAuth/Basic, retry, limitador, contagem de chamadas)
 │   │   ├── rateLimiter.js           # Limitador global de pedidos/min ao Zendesk
-│   │   ├── commentsFormatter.js     # Comentários -> texto
+│   │   ├── commentsFormatter.js     # Comentários públicos -> texto (formato do gatilho do Zendesk) e ocultação da planilha
 │   │   ├── mutex.js, dates.js, sheetsError.js, errors.js
 │   └── views/                       # admin.html (fora de public/ de propósito) e 403.html
-├── public/                          # index.html, css/, js/app.js e admin/ (css + js)
+├── public/                          # index.html, css/, js/, img/ e admin/ (css + js)
 ├── .github/workflows/deploy.yaml
 ├── Dockerfile, package.json, values.yml
 ```
@@ -55,6 +57,7 @@ Este projeto chama-se `zd-comments-extractor`: a versão Node.js + Express da fe
 - Todas as rotas, exceto `GET /api/health`, exigem usuário autenticado: o ingress (`auth-url` do `values.yml`) injeta o e-mail em `X-Auth-Request-Email`. Sem e-mail, 403.
 - **Cota por tickets por dia**: cada ticket consome 1 da cota (`tickets_left` na aba "Use Controller"); o padrão vem de `daily_tickets` (Config) ou da coluna `daily_quota` do usuário. Existe um **teto global diário** (`global_daily_tickets`) contado em `global_used_today` (Config). Um Apps Script (aplicação de controle) zera tudo de madrugada (`updateUses`). `tickets_left` em branco = cota cheia do dia.
 - **Fluxo de extração** (`POST /api/extractions`): valida os IDs (numéricos, únicos, máx. 1000) -> consome a cota (e o teto global) -> grava linha em "Log" com `log_id` (UUID) e status `processing` -> responde 202 e extrai em segundo plano (3 tickets em paralelo) -> gera o xlsx em memória. O front acompanha por polling (`GET /api/extractions/:id`) e baixa em `GET /api/extractions/:id/download`.
+- **Field concatenado** (`ZENDESK_CONCAT_FIELD_ID`, padrão 51055778796557): os tickets são lidos em lote (`show_many`, 100 por chamada). Ticket **fechado** com o field preenchido usa o field; os demais têm os comentários buscados e concatenados no **mesmo formato do gatilho do Zendesk** (só públicos; `[data às hora] Nome (papel): mensagem`, separados por ` | `; até 64 mil caracteres). O field não é mascarado; a **planilha** sempre passa por `redactSensitive` (e-mail, documentos, telefone e transação viram `{REDACTED}`). Depois de entregar o arquivo, os fechados que estavam vazios têm o field gravado via `update_many` e recebem a tag `ticket_comments_extractor_field_id_<id>` (só os confirmados pelo job). Desligue com `ZENDESK_CONCAT_WRITEBACK=false`; exige "Allow modification of closed tickets" no Admin. Falhas na leitura em lote caem nos comentários; falhas na gravação só vão para o log do servidor. Se o gatilho mudar, atualize `utils/commentsFormatter.js`.
 - **Falhas**: ticket que falha em todas as tentativas (1 + 3 retries) é **pulado**: a linha do xlsx vira `[ERRO ao buscar este ticket: ...]`, o ID vai para `failed_tickets` no Log, o status final é `partial` e os tickets pulados são **devolvidos** à cota (só no mesmo dia). 404 (ticket inexistente) não é falha técnica: não devolve. Erros fatais (401/403 do Zendesk, OAuth inválido), 10 falhas seguidas ou nenhum ticket extraído abortam a extração (`failed`) e devolvem tudo.
 - **Rate limit do Zendesk (plano: 700/min)**: `rateLimiter.js` limita **todas** as extrações a `ZENDESK_MAX_RPM` pedidos/min (padrão 150), pausa em 429 (`Retry-After`) e pausa também quando `X-Rate-Limit-Remaining` cai abaixo de 50% do limite (outros consumidores usando muito). `api_calls` no Log guarda as chamadas HTTP reais da extração.
 - **Doação** (`POST /api/transfers`): o usuário doa parte do saldo do dia para outro cadastrado; não acumula para o dia seguinte e não mexe no contador global.
@@ -64,6 +67,7 @@ Este projeto chama-se `zd-comments-extractor`: a versão Node.js + Express da fe
 - A exclusão mútua das escritas de cota é um mutex em processo (`utils/mutex.js`), válido com 1 réplica. O reset do Apps Script não compartilha esse lock (risco baixo, de madrugada).
 - A aba "Log" tem colunas pesadas (`ticket_ids`): atualizações usam `SheetsDB.patchByKey` e o analytics usa `getRowsPartial`, que leem só as colunas necessárias. Nunca use `getRows` na aba Log.
 - Health check: `GET /api/health` retorna `{ status: 'ok' }`.
+- **Identidade visual**: `public/css/tokens-cosmos.css` define os tokens semânticos do Cosmos DS (claro e escuro). `public/js/theme.js` e `public/css/theme-switch.css` implementam a troca light/dark/sistema (sem dependência externa). Os logos ficam em `public/img/` (hotmart-logo.png claro e hotmart-logo-negative.png escuro). O tema escuro é ativado pela classe `.cds-theme-dark` no `<html>`.
 
 ### Secrets de Produção
 

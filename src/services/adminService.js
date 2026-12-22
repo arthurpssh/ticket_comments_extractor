@@ -201,7 +201,7 @@ async function getAnalytics(f) {
   for (let t = toUtc(f.start); t < toUtc(f.end) + DAY_MS; t += stepMs) {
     const key = keyOf(t);
     index[key] = buckets.length;
-    buckets.push({ key, label: labelOf(key), processing: 0, success: 0, partial: 0, failed: 0, tickets: 0, api_calls: 0 });
+    buckets.push({ key, label: labelOf(key), processing: 0, success: 0, partial: 0, failed: 0, tickets: 0, api_calls: 0, measured: 0 });
   }
 
   const query = {};
@@ -211,7 +211,9 @@ async function getAnalytics(f) {
   const logs = await SheetsDB.getRowsPartial(controlSpreadsheetId, sheets.log, query, ['date', 'user', 'ticket_amount', 'status', 'api_calls']);
 
   const ranking = {};
-  const totals = { calls: 0, tickets: 0, api_calls: 0 };
+  // ratio_*: só extrações entregues (success/partial) com api_calls registrado, para "chamadas por ticket".
+  // Linhas do extrator antigo (Apps Script) não registravam api_calls.
+  const totals = { calls: 0, tickets: 0, api_calls: 0, ratio_tickets: 0, ratio_api_calls: 0 };
 
   logs.forEach((l) => {
     const d = new Date(l.date);
@@ -229,18 +231,27 @@ async function getAnalytics(f) {
     const status = LOG_STATUSES.includes(l.status) ? l.status : null;
     const tickets = Number(l.ticket_amount) || 0;
     const apiCalls = Number(l.api_calls) || 0;
+    const measured = String(l.api_calls).trim() !== '';
+    const delivered = measured && (status === 'success' || status === 'partial');
     if (status) b[status]++;
     b.tickets += tickets;
     b.api_calls += apiCalls;
+    if (measured) b.measured++;
 
     const u = String(l.user).trim();
-    const r = ranking[u] || (ranking[u] = { user: u, calls: 0, tickets: 0, api_calls: 0 });
+    const r = ranking[u] || (ranking[u] = { user: u, calls: 0, tickets: 0, api_calls: 0, ratio_tickets: 0, ratio_api_calls: 0 });
     r.calls++;
     r.tickets += tickets;
     r.api_calls += apiCalls;
     totals.calls++;
     totals.tickets += tickets;
     totals.api_calls += apiCalls;
+    if (delivered) {
+      r.ratio_tickets += tickets;
+      r.ratio_api_calls += apiCalls;
+      totals.ratio_tickets += tickets;
+      totals.ratio_api_calls += apiCalls;
+    }
   });
 
   return {

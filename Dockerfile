@@ -1,6 +1,6 @@
 FROM 315120000506.dkr.ecr.us-east-1.amazonaws.com/hotmart/alpine/node/24:alpine-3.22
 
-ENV APP_NAME=zd-comments-extractor
+ENV APP_NAME=ticket-comments-extractor
 ENV CONTAINER_PORT=3001
 ENV PORT=3001
 ENV HOSTNAME="0.0.0.0"

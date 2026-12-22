@@ -205,4 +205,50 @@ function isFatalError(error) {
   return Boolean(error && (error.fatal || error.zendeskStatus === 401 || error.zendeskStatus === 403));
 }
 
-module.exports = { getTicketCommentsPage, isFatalError, sleep, limiter };
+/**
+ * Até 100 tickets numa única chamada (com status e custom_fields), mais os usuários referenciados.
+ * IDs que o Zendesk não devolve simplesmente não aparecem na resposta.
+ */
+async function getTicketsByIds(ids, onCall) {
+  const data = await request(`/tickets/show_many?ids=${ids.join(',')}&include=users`, { onCall });
+  return { tickets: (data && data.tickets) || [], users: (data && data.users) || [] };
+}
+
+/** Map id -> nome da marca. */
+async function getBrandNames(onCall) {
+  const data = await request('/brands?per_page=100', { onCall });
+  return new Map(((data && data.brands) || []).map((b) => [String(b.id), b.name]));
+}
+
+/**
+ * Grava um custom field em até 100 tickets (valor por ticket). É assíncrono no Zendesk:
+ * retorna o job_status. Tickets fechados exigem "Allow modification of closed tickets" no Admin.
+ */
+async function updateTicketsField(fieldId, entries, onCall) {
+  const tickets = entries.map(({ id, value }) => ({ id: Number(id), custom_fields: [{ id: fieldId, value }] }));
+  const data = await request('/tickets/update_many', { method: 'PUT', body: { tickets }, onCall });
+  return data && data.job_status;
+}
+
+/** Acrescenta a tag em até 100 tickets, sem substituir as existentes (vale também para fechados). */
+async function addTagToTickets(ids, tag, onCall) {
+  const data = await request(`/tickets/update_many?ids=${ids.join(',')}`, { method: 'PUT', body: { ticket: { additional_tags: [tag] } }, onCall });
+  return data && data.job_status;
+}
+
+async function getJobStatus(id, onCall) {
+  const data = await request(`/job_statuses/${encodeURIComponent(id)}`, { onCall });
+  return data && data.job_status;
+}
+
+module.exports = {
+  addTagToTickets,
+  getTicketCommentsPage,
+  getTicketsByIds,
+  getBrandNames,
+  updateTicketsField,
+  getJobStatus,
+  isFatalError,
+  sleep,
+  limiter,
+};

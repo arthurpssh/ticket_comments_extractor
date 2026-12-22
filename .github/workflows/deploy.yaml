@@ -92,15 +92,26 @@ jobs:
           target-profile: target
           account-id: "071292884972"
 
+      - name: Generate GitHub App token
+        id: app-token
+        uses: Hotmart-Org/actions/github-app-token@master
+        with:
+          app-id: ${{ secrets.MAGIC_DEPLOY_APP_ID }}
+          private-key: ${{ secrets.MAGIC_DEPLOY_APP_PRIVATE_KEY }}
+          chat-webhook-rate-limit-github-app: ${{ secrets.WEBHOOK_RATE_LIMIT_GITHUB_APP }}
+          repositories: magic-deploy
+
       - name: Sync secrets
         env:
           ALL_SECRETS: ${{ toJSON(secrets) }}
-          GH_TOKEN: ${{ secrets.MAGIC_DEPLOY_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           AWS_PROFILE: target
         run: |
+          set -o pipefail
           gh api repos/${{ github.repository }}/contents/scripts/sync-secrets.sh?ref=main \
             --jq '.content' | base64 -d > /tmp/sync-secrets.sh
+          test -s /tmp/sync-secrets.sh || { echo "::error::sync-secrets.sh vazio ou nao baixado"; exit 1; }
           bash /tmp/sync-secrets.sh "${{ github.ref_name }}" magic-deploy
 
       - name: Deploy

@@ -1,0 +1,7 @@
+.theme-switch { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--cds-color-muted); }
+.theme-switch button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--app-text-soft); cursor: pointer; }
+.theme-switch button:hover:not(:disabled) { background: transparent; color: var(--cds-color-foreground); }
+.theme-switch button[aria-pressed="true"], .theme-switch button[aria-pressed="true"]:hover:not(:disabled) { background: var(--cds-color-card); color: var(--cds-color-foreground); }
+.logo-dark, .cds-theme-dark .logo-light { display: none; }
+.cds-theme-dark .logo-dark { display: block; }
+@media (pointer: coarse) { .theme-switch button { width: 44px; min-height: 44px; } }

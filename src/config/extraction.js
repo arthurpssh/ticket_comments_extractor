@@ -84,11 +84,23 @@ module.exports = {
 
   zendesk: zendeskConfig(),
 
+  // Ticket field com os comentários públicos concatenados (preenchido por gatilho do Zendesk)
+  concatField: {
+    id: positiveInt(process.env.ZENDESK_CONCAT_FIELD_ID, 51055778796557),
+    // Tag que identifica os fields preenchidos pelo extrator
+    get tag() {
+      return `ticket_comments_extractor_field_id_${this.id}`;
+    },
+    // Preenche o field dos tickets FECHADOS que ainda estão vazios, com o que a extração montou
+    writeBack: String(process.env.ZENDESK_CONCAT_WRITEBACK ?? 'true').toLowerCase() !== 'false',
+  },
+
   limits: {
     maxTickets: 1000, // máximo de tickets por extração
     concurrency: 3, // tickets buscados em paralelo dentro de uma extração
     maxActiveJobs: 3, // extrações simultâneas no servidor
     pageDelayMs: 500, // pausa entre páginas de comentários de um mesmo ticket
+    writeBackPollMs: 1000, // intervalo para acompanhar o job de gravação do field
     // Máximo de pedidos por minuto ao Zendesk, somando todas as extrações (o limite do plano é 700/min)
     zendeskMaxRpm: positiveInt(process.env.ZENDESK_MAX_RPM, 150),
     // Se o restante do limite do Zendesk cair abaixo desta fração, as extrações pausam (outros consumidores usando muito)

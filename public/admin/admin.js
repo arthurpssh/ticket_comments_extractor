@@ -1,7 +1,30 @@
 (function () {
   const $ = (id) => document.getElementById(id);
-  const state = { users: [], config: {}, rank: [], sortKey: 'tickets', sortDir: -1, chart: null, analyticsLoaded: false, ledgerLoaded: false };
+  const state = { users: [], config: {}, rank: [], sortKey: 'tickets', sortDir: -1, chart: null };
   const fmt = (n) => Number(n).toLocaleString('pt-BR');
+  const ratioOf = (calls, tickets) => (tickets > 0 ? calls / tickets : null);
+  const fmtRatio = (v) => (v === null ? '–' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+  // Ícones Lucide (traço 2px)
+  const ICONS = {
+    pencil: ['M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z', 'm15 5 4 4'],
+    check: ['M20 6 9 17l-5-5'],
+    x: ['M18 6 6 18', 'm6 6 12 12'],
+    trash: ['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'],
+  };
+  function icon(name) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    const attrs = { viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+    Object.entries(attrs).forEach(([k, v]) => svg.setAttribute(k, v));
+    ICONS[name].forEach((d) => {
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    });
+    return svg;
+  }
+  document.querySelectorAll('[data-icon]').forEach((el) => el.append(icon(el.dataset.icon)));
 
   /** Cria elementos sem innerHTML (os dados são sempre inseridos como texto). */
   function h(tag, attrs, ...children) {
@@ -93,17 +116,86 @@
     });
   });
 
-  // ---------- Abas ----------
-  document.querySelectorAll('.tab').forEach((b) => {
-    b.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
-      ['users', 'analytics', 'ledger'].forEach((t) => {
-        $(`tab-${t}`).hidden = t !== b.dataset.tab;
-      });
-      if (b.dataset.tab === 'analytics' && !state.analyticsLoaded) loadAnalytics();
-      if (b.dataset.tab === 'ledger' && !state.ledgerLoaded) loadLedger();
+  // ---------- Abas e URL ----------
+  // A URL reflete a aba aberta e os filtros aplicados nela (?tab=analytics&start=…), para
+  // recarregar, voltar/avançar e compartilhar o link sem perder o contexto.
+  const TABS = ['users', 'analytics', 'ledger'];
+  const FILTERS = {
+    users: { q: 'userSearch' },
+    analytics: { start: 'fStart', end: 'fEnd', user: 'fUser', status: 'fStatus' },
+    ledger: { user: 'lUser', type: 'lType' },
+  };
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Período padrão (últimos 7 dias): fica fora da URL, para um link salvo continuar mostrando os dias atuais
+  const DEFAULTS = { fStart: ymd(new Date(Date.now() - 6 * 86400000)), fEnd: ymd(new Date()) };
+  let activeTab = 'users';
+  const applied = { users: {}, analytics: {}, ledger: {} }; // filtros em vigor por aba
+  const loaded = {}; // filtros usados no último carregamento de cada aba
+
+  const readInputs = (tab) => Object.fromEntries(Object.entries(FILTERS[tab]).map(([param, id]) => [param, $(id).value]));
+
+  function setInput(id, value) {
+    const el = $(id);
+    // A lista de usuários só chega do servidor depois: garante que o da URL exista como opção
+    if ((id === 'fUser' || id === 'lUser') && value && ![...el.options].some((o) => o.value === value)) {
+      el.append(h('option', { value }, value));
+    }
+    el.value = value; // data ou opção inválida vira ''
+    if (!el.value) el.value = DEFAULTS[id] || '';
+  }
+
+  function urlFor(tab) {
+    const params = new URLSearchParams({ tab });
+    const filters = applied[tab];
+    // As datas andam juntas: se uma foi mudada, as duas vão para a URL e o período do link fica fixo
+    const customPeriod = 'start' in filters && (filters.start !== DEFAULTS.fStart || filters.end !== DEFAULTS.fEnd);
+    Object.entries(filters).forEach(([param, value]) => {
+      const isDate = param === 'start' || param === 'end';
+      if (value && (!isDate || customPeriod)) params.set(param, value);
     });
+    return `${location.pathname}?${params}`;
+  }
+
+  function saveUrl() {
+    const url = urlFor(activeTab);
+    if (url !== location.pathname + location.search) history.pushState(null, '', url);
+  }
+
+  function showTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === tab));
+    TABS.forEach((t) => { $(`tab-${t}`).hidden = t !== tab; });
+    const key = JSON.stringify(applied[tab]);
+    if (tab === 'analytics' && loaded.analytics !== key) loadAnalytics();
+    if (tab === 'ledger' && loaded.ledger !== key) loadLedger();
+  }
+
+  function applyUrl() {
+    const params = new URLSearchParams(location.search);
+    const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'users';
+    TABS.forEach((t) => {
+      Object.entries(FILTERS[t]).forEach(([param, id]) => {
+        // Só a aba da URL lê os parâmetros ("user" existe nas duas); a outra mantém o que tinha
+        if (t === tab) setInput(id, params.get(param) || DEFAULTS[id] || '');
+        else setInput(id, applied[t][param] || DEFAULTS[id] || '');
+      });
+      applied[t] = readInputs(t);
+    });
+    renderUsers();
+    showTab(tab);
+    history.replaceState(null, '', urlFor(tab)); // normaliza parâmetros inválidos
+  }
+
+  document.querySelectorAll('.tab').forEach((b) => {
+    b.addEventListener('click', () => { showTab(b.dataset.tab); saveUrl(); });
   });
+  window.addEventListener('popstate', applyUrl);
+
+  function apply(tab, load) {
+    applied[tab] = readInputs(tab);
+    saveUrl();
+    load();
+  }
 
   // ---------- Usuários ----------
   function userRow(u) {
@@ -131,9 +223,22 @@
       h('td', { class: 'center' }, stepper),
       h('td', { class: 'center' }, quota),
       h('td', {}, role),
-      h('td', { class: 'trash-col' }, h('button', { class: 'trash', dataset: { act: 'del' }, title: 'Excluir usuário', 'aria-label': 'Excluir usuário' }, '🗑'))
+      h('td', { class: 'trash-col' }, h('button', { class: 'trash', dataset: { act: 'del' }, title: 'Excluir usuário', 'aria-label': 'Excluir usuário' }, icon('trash')))
     );
   }
+
+  // Sem acento e sem caixa; "maria silva" encontra maria.silva@…
+  const plain = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function matchesSearch(email, query) {
+    const text = `${plain(email)} ${plain(email).split('@')[0].replace(/[._-]+/g, ' ')}`;
+    return plain(query).split(/\s+/).filter(Boolean).every((term) => text.includes(term));
+  }
+  // Digitar só substitui a URL atual, para não encher o histórico
+  $('userSearch').addEventListener('input', () => {
+    applied.users = readInputs('users');
+    history.replaceState(null, '', urlFor('users'));
+    renderUsers();
+  });
 
   function renderUsers() {
     const tbody = $('usersTable').querySelector('tbody');
@@ -142,7 +247,11 @@
       tbody.append(h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'Nenhum usuário.')));
       return;
     }
-    state.users.forEach((u) => tbody.append(userRow(u)));
+    const query = $('userSearch').value.trim();
+    const found = state.users.filter((u) => matchesSearch(u.user, query));
+    $('userCount').textContent = query ? `${fmt(found.length)} de ${fmt(state.users.length)}` : `${fmt(state.users.length)} no total`;
+    if (found.length === 0) tbody.append(h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'Nenhum analista encontrado.')));
+    found.forEach((u) => tbody.append(userRow(u)));
   }
 
   async function saveUser(user, patch, tr) {
@@ -233,6 +342,9 @@
     try {
       const r = await api('/api/admin/users', { method: 'POST', body: { raw: $('addInput').value } });
       state.users = r.users;
+      $('userSearch').value = '';
+      applied.users = readInputs('users');
+      history.replaceState(null, '', urlFor(activeTab));
       renderUsers();
       const parts = [`${r.added.length} adicionado(s)`];
       if (r.duplicated.length) parts.push(`${r.duplicated.length} já existente(s)`);
@@ -249,52 +361,107 @@
   });
 
   // ---------- Analytics ----------
-  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  $('fStart').value = ymd(new Date(Date.now() - 6 * 86400000));
-  $('fEnd').value = ymd(new Date());
-
   function fillUserSelect(select, users) {
     const current = select.value;
     select.replaceChildren(h('option', { value: '' }, 'Todos'));
-    users.forEach((u) => select.append(h('option', { value: u }, u)));
+    const all = current && !users.includes(current) ? [...users, current] : users;
+    all.forEach((u) => select.append(h('option', { value: u }, u)));
     select.value = current;
   }
 
+  // Períodos prontos; "Mês" vai do dia 1º até hoje
+  const PRESETS = {
+    today: () => [DEFAULTS.fEnd, DEFAULTS.fEnd],
+    week: () => [DEFAULTS.fStart, DEFAULTS.fEnd],
+    month: () => [`${DEFAULTS.fEnd.slice(0, 8)}01`, DEFAULTS.fEnd],
+  };
+  const presetButtons = [...document.querySelectorAll('[data-preset]')];
+  function markPreset() {
+    const { start, end } = applied.analytics;
+    const match = Object.keys(PRESETS).find((name) => PRESETS[name]().join() === [start, end].join());
+    presetButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === match)));
+  }
+  presetButtons.forEach((b) => b.addEventListener('click', () => {
+    [$('fStart').value, $('fEnd').value] = PRESETS[b.dataset.preset]();
+    apply('analytics', loadAnalytics);
+  }));
+
+  function setLoading(on) {
+    $('analyticsResult').classList.toggle('loading', on);
+    $('analyticsResult').setAttribute('aria-busy', String(on));
+    $('fApply').disabled = on;
+  }
+
+  let analyticsSeq = 0; // descarta respostas antigas (voltar/avançar rápido)
   async function loadAnalytics() {
-    const btn = $('fApply');
-    btn.disabled = true;
+    const seq = ++analyticsSeq;
+    markPreset();
+    setLoading(true);
+    loaded.analytics = JSON.stringify(applied.analytics);
     try {
-      const params = new URLSearchParams({ start: $('fStart').value, end: $('fEnd').value, user: $('fUser').value, status: $('fStatus').value });
-      const r = await api(`/api/admin/analytics?${params}`);
-      state.analyticsLoaded = true;
+      const r = await api(`/api/admin/analytics?${new URLSearchParams(applied.analytics)}`);
+      if (seq !== analyticsSeq) return;
       fillUserSelect($('fUser'), r.users);
       fillUserSelect($('lUser'), r.users);
       $('kCalls').textContent = fmt(r.totals.calls);
       $('kTickets').textContent = fmt(r.totals.tickets);
       $('kApi').textContent = fmt(r.totals.api_calls);
-      $('kGran').textContent = `Granularidade: ${{ hour: 'hora', '6h': '6 horas', day: 'dia' }[r.granularity]}`;
+      $('kRatio').textContent = fmtRatio(ratioOf(r.totals.ratio_api_calls, r.totals.ratio_tickets));
+      $('kGran').textContent = `Granularidade: ${{ hour: 'hora', '6h': '6 horas', day: 'dia' }[r.granularity]}${r.granularity === 'hour' ? '' : ' · clique em um dia para ver hora a hora'}`;
       renderChart(r);
-      state.rank = r.ranking;
+      state.rank = r.ranking.map((x) => ({ ...x, ratio: ratioOf(x.ratio_api_calls, x.ratio_tickets) }));
       renderRank();
     } catch (e) {
+      if (seq !== analyticsSeq) return;
+      delete loaded.analytics;
       toast(e.message, true);
     } finally {
-      btn.disabled = false;
+      if (seq === analyticsSeq) setLoading(false);
     }
   }
-  $('fApply').addEventListener('click', loadAnalytics);
+  $('fApply').addEventListener('click', () => apply('analytics', loadAnalytics));
+
+  // Clique na data (ou na coluna) de um dia: abre aquele dia hora a hora
+  function dayAt(event) {
+    const { chart, lastAnalytics: r } = state;
+    if (!chart || !r || r.granularity === 'hour') return null;
+    const { x } = chart.scales;
+    const { offsetX, offsetY } = event;
+    if (offsetX < x.left || offsetX > x.right || offsetY < x.top || offsetY > chart.chartArea.bottom) return null;
+    const bucket = r.buckets[x.getValueForPixel(offsetX)];
+    return bucket ? bucket.key.slice(0, 10) : null;
+  }
+  $('chart').addEventListener('mousemove', (e) => { $('chart').style.cursor = dayAt(e) ? 'pointer' : 'default'; });
+  $('chart').addEventListener('click', (e) => {
+    const day = dayAt(e);
+    if (!day) return;
+    $('fStart').value = day;
+    $('fEnd').value = day;
+    apply('analytics', loadAnalytics);
+  });
+
+  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  // Redesenha o gráfico com as cores do tema atual
+  window.addEventListener('themechange', () => { if (state.lastAnalytics) renderChart(state.lastAnalytics); });
 
   function renderChart(r) {
+    state.lastAnalytics = r;
     const bar = (label, key, color) => ({ type: 'bar', label, data: r.buckets.map((b) => b[key]), backgroundColor: color, stack: 'calls', yAxisID: 'y', order: 2 });
+    const line = (label, data, color) => ({ type: 'line', label, data, borderColor: color, backgroundColor: color, yAxisID: 'y1', cubicInterpolationMode: 'monotone', pointRadius: 3, order: 1 });
+    Chart.defaults.font.family = "'Hotmart Sans', Arial, sans-serif"; // eslint-disable-line no-undef
+    Chart.defaults.color = token('--app-text-soft'); // eslint-disable-line no-undef
     const cfg = {
       data: {
         labels: r.buckets.map((b) => b.label),
         datasets: [
-          bar('Sucesso', 'success', '#2f9e5b'),
-          bar('Parcial', 'partial', '#f08c00'),
-          bar('Falha', 'failed', '#d64545'),
-          bar('Processando', 'processing', '#e8b400'),
-          { type: 'line', label: 'Tickets', data: r.buckets.map((b) => b.tickets), borderColor: '#2563eb', backgroundColor: '#2563eb', yAxisID: 'y1', tension: 0.25, pointRadius: 3, order: 1 },
+          bar('Sucesso', 'success', token('--cds-color-positive-light')),
+          bar('Parcial', 'partial', token('--cds-color-attention')),
+          bar('Falha', 'failed', token('--cds-color-negative')),
+          bar('Processando', 'processing', token('--cds-base-color-neutral-300')),
+          line('Tickets', r.buckets.map((b) => b.tickets), token('--app-tickets-line')),
+          // Sem registro de chamadas (extrator antigo): não desenha ponto, para não parecer zero
+          line('Chamadas à API', r.buckets.map((b) => (b.tickets > 0 && b.measured === 0 ? null : b.api_calls)), token('--cds-color-cta')),
         ],
       },
       options: {
@@ -302,11 +469,14 @@
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         scales: {
-          x: { position: 'top', stacked: true, grid: { color: 'rgba(0,0,0,.04)' }, ticks: { color: '#9aa5b1', maxRotation: 60, autoSkip: true } },
+          x: { position: 'top', stacked: true, grid: { color: token('--cds-color-border-light') }, ticks: { maxRotation: 60, autoSkip: true } },
           y: { stacked: true, beginAtZero: true, position: 'left', title: { display: true, text: 'Extrações' }, ticks: { precision: 0 } },
-          y1: { beginAtZero: true, position: 'right', title: { display: true, text: 'Tickets' }, grid: { drawOnChartArea: false }, ticks: { precision: 0 } },
+          y1: { beginAtZero: true, position: 'right', title: { display: true, text: 'Tickets e chamadas à API' }, grid: { drawOnChartArea: false }, ticks: { precision: 0 } },
         },
-        plugins: { legend: { position: 'bottom' } },
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: { backgroundColor: token('--cds-color-foreground'), titleColor: token('--cds-color-background'), bodyColor: token('--cds-color-background') },
+        },
       },
     };
     if (state.chart) state.chart.destroy();
@@ -319,9 +489,9 @@
     const tbody = $('rankTable').querySelector('tbody');
     tbody.replaceChildren();
     if (rows.length === 0) {
-      tbody.append(h('tr', {}, h('td', { colspan: '4', class: 'muted' }, 'Sem dados para o filtro.')));
+      tbody.append(h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'Sem dados para o filtro.')));
     } else {
-      rows.forEach((r) => tbody.append(h('tr', {}, h('td', {}, r.user), h('td', { class: 'center' }, fmt(r.calls)), h('td', { class: 'center' }, fmt(r.tickets)), h('td', { class: 'center' }, fmt(r.api_calls)))));
+      rows.forEach((r) => tbody.append(h('tr', {}, h('td', {}, r.user), h('td', { class: 'center' }, fmt(r.calls)), h('td', { class: 'center' }, fmt(r.tickets)), h('td', { class: 'center' }, fmt(r.api_calls)), h('td', { class: 'center' }, fmtRatio(r.ratio)))));
     }
     document.querySelectorAll('#rankTable th.sortable').forEach((th) => {
       th.querySelector('i').textContent = th.dataset.sort === sortKey ? (sortDir === 1 ? '▲' : '▼') : '';
@@ -338,13 +508,15 @@
   // ---------- Movimentações (ledger) ----------
   const TYPE_LABELS = { consume: 'Consumo', refund: 'Devolução', transfer_out: 'Doação enviada', transfer_in: 'Doação recebida', admin_adjust: 'Ajuste de admin', reset: 'Reset diário' };
 
+  let ledgerSeq = 0;
   async function loadLedger() {
     const btn = $('lApply');
     btn.disabled = true;
+    const seq = ++ledgerSeq;
+    loaded.ledger = JSON.stringify(applied.ledger);
     try {
-      const params = new URLSearchParams({ user: $('lUser').value, type: $('lType').value });
-      const rows = await api(`/api/admin/ledger?${params}`);
-      state.ledgerLoaded = true;
+      const rows = await api(`/api/admin/ledger?${new URLSearchParams(applied.ledger)}`);
+      if (seq !== ledgerSeq) return;
       const tbody = $('ledgerTable').querySelector('tbody');
       tbody.replaceChildren();
       if (rows.length === 0) {
@@ -366,14 +538,17 @@
         );
       });
     } catch (e) {
+      if (seq !== ledgerSeq) return;
+      delete loaded.ledger;
       toast(e.message, true);
     } finally {
-      btn.disabled = false;
+      if (seq === ledgerSeq) btn.disabled = false;
     }
   }
-  $('lApply').addEventListener('click', loadLedger);
+  $('lApply').addEventListener('click', () => apply('ledger', loadLedger));
 
   // ---------- Init ----------
+  applyUrl();
   api('/api/admin/bootstrap')
     .then((r) => {
       $('userChip').textContent = r.email;

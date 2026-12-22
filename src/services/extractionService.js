@@ -1,10 +1,11 @@
 const crypto = require('crypto');
 const { HttpError } = require('../utils/errors');
-const { limits } = require('../config/extraction');
+const { limits, concatField } = require('../config/extraction');
 const { getTicketCommentsPage, isFatalError, sleep } = require('../utils/zendeskClient');
-const { formatComments } = require('../utils/commentsFormatter');
+const { buildConversation, redactSensitive } = require('../utils/commentsFormatter');
 const { localDay } = require('../utils/dates');
 const { buildXlsx } = require('./xlsxBuilder');
+const { loadTicketMetadata, writeBackField } = require('./ticketSource');
 const usageService = require('./usageService');
 const logService = require('./logService');
 
@@ -66,10 +67,16 @@ function findJobOf(email, predicate = () => true) {
 const failureReason = (error) => (error && error.status ? error.message : 'erro inesperado');
 
 /**
- * Busca todos os comentários de um ticket (todas as páginas).
- * Retorna { row, outcome: 'ok' | 'not_found' | 'failed' }. Erros fatais (credencial/permissão) são lançados.
+ * Monta a linha de um ticket. Ticket fechado com o field preenchido usa o field (sem chamada extra);
+ * os demais têm os comentários buscados (todas as páginas) e concatenados no mesmo formato do field.
+ * Retorna { row, outcome: 'ok' | 'not_found' | 'failed', writeBack? }. Erros fatais são lançados.
  */
-async function fetchTicket(ticketId, job) {
+async function fetchTicket(ticketId, job, meta) {
+  if (meta && meta.closed && meta.field.trim() !== '') {
+    const text = redactSensitive(meta.field.replace(/\\n/g, '\n'));
+    return { outcome: 'ok', row: { ticket_id: ticketId, comments_concat: text } };
+  }
+
   const comments = [];
   const users = new Map();
   const onCall = () => {
@@ -98,7 +105,21 @@ async function fetchTicket(ticketId, job) {
     };
   }
 
-  return { outcome: 'ok', row: { ticket_id: ticketId, comments_concat: formatComments(comments, [...users.values()]) } };
+  const { text, hasContent } = buildConversation({
+    comments,
+    users: [...users.values()],
+    brand: meta && meta.brand,
+  });
+
+  const result = {
+    outcome: 'ok',
+    row: { ticket_id: ticketId, comments_concat: hasContent ? redactSensitive(text) : '[Sem comentários públicos]' },
+  };
+  // Só grava em ticket fechado (não muda mais), com conteúdo e com a marca identificada
+  if (concatField.writeBack && meta && meta.closed && meta.brandKnown && hasContent) {
+    result.writeBack = { id: ticketId, value: text };
+  }
+  return result;
 }
 
 async function finalizeLog(job, status) {
@@ -125,14 +146,21 @@ async function runJob(job, ticketIds) {
     let next = 0;
     let abort = null;
     let consecutiveFailures = 0;
+    const pendingWrites = [];
+    const tag = `[extraction ${job.id}]`;
+    const onCall = () => {
+      job.apiCalls++;
+    };
+    const metadata = await loadTicketMetadata(ticketIds, onCall, tag);
 
     const worker = async () => {
       while (!abort) {
         const index = next++;
         if (index >= ticketIds.length) return;
         try {
-          const { row, outcome } = await fetchTicket(ticketIds[index], job);
+          const { row, outcome, writeBack } = await fetchTicket(ticketIds[index], job, metadata.get(ticketIds[index]));
           results[index] = row;
+          if (writeBack) pendingWrites.push(writeBack);
           job.processed++;
           if (outcome === 'not_found') job.notFound++;
 
@@ -164,6 +192,20 @@ async function runJob(job, ticketIds) {
 
     // Tickets pulados por erro técnico voltam para o saldo
     await refundTickets(job, job.failedTickets.length);
+
+    // Diagnóstico do field: explica por que um ticket foi (ou não) marcado para gravação
+    const metas = [...metadata.values()];
+    console.log(
+      `${tag} field: ${metas.filter((m) => m.closed && m.field.trim() !== '').length} lido(s) do field, ` +
+        `${metas.filter((m) => m.closed).length} fechado(s), ${ticketIds.length - metas.length} sem metadados, ` +
+        `${pendingWrites.length} a gravar (gravação ${concatField.writeBack ? 'ligada' : 'desligada'})`
+    );
+
+    // Depois de entregar o arquivo: preenche o field dos fechados que estavam vazios (não lança erro)
+    if (pendingWrites.length > 0) {
+      const written = await writeBackField(pendingWrites, onCall, tag);
+      console.log(`${tag} field gravado em ${written} de ${pendingWrites.length} ticket(s)`);
+    }
     await finalizeLog(job, job.partial ? 'partial' : 'success');
   } catch (error) {
     console.error(`[extraction ${job.id}] falhou:`, error);

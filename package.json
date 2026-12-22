@@ -1,5 +1,5 @@
 {
-  "name": "zd-comments-extractor",
+  "name": "ticket-comments-extractor",
   "version": "1.0.0",
   "description": "Extração de comentários de tickets do Zendesk para XLSX (Node.js + Express, Google Sheets como storage)",
   "main": "src/server.js",
